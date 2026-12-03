@@ -222,6 +222,17 @@ details.grp .row:first-of-type{border-top:0}
 .rk .track{grid-column:2 / -1;height:6px;border-radius:3px;background:var(--fill);overflow:hidden;margin-top:4px}
 .rk .fill{height:100%;border-radius:3px;background:var(--coral)}
 .rk.none .who,.rk.none .v{color:var(--muted);font-weight:500}
+.find-tot{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.find-tot div{background:var(--fill);border-radius:14px;padding:10px 8px;text-align:center}
+.find-tot b{display:block;font-size:17px;font-weight:800;font-variant-numeric:tabular-nums}
+.find-tot small{font-size:11.5px;color:var(--muted);font-weight:600}
+.find-mo{display:grid;grid-template-columns:64px 1fr auto;gap:8px;align-items:center;font-size:13px;font-variant-numeric:tabular-nums}
+.find-mo .track{height:8px;border-radius:4px;background:var(--fill);overflow:hidden}
+.find-mo .fill{height:100%;border-radius:4px;background:var(--coral)}
+.find-li{display:grid;grid-template-columns:1fr auto;gap:2px 10px;padding:9px 2px;border-top:1px solid var(--line);font-size:14px}
+.find-li small{grid-column:1/-1;color:var(--muted);font-size:12px}
+.find-li b{font-variant-numeric:tabular-nums}
+.rk[data-find]{cursor:pointer}
 .toggle{display:flex;align-items:center;gap:10px;font-size:13.5px;color:var(--muted);cursor:pointer;font-weight:500}
 .toggle input{width:18px;height:18px;accent-color:var(--coral)}
 
@@ -403,6 +414,14 @@ details.grp .row:first-of-type{border-top:0}
         <small class="note" id="dailyAvgSub">sur le mois</small>
       </div>
     </div>
+
+    <!-- Recherche : toutes les dépenses d'une enseigne ou d'un type (Leclerc, coiffeur…) -->
+    <section class="pcard" id="findCard">
+      <div class="sec-hd"><h2>🔎 Rechercher une dépense</h2><small id="findPer"></small></div>
+      <input class="field" id="findQ" type="search" placeholder="Leclerc, coiffeur, essence, Netflix…" aria-label="Rechercher une dépense" autocomplete="off">
+      <div class="chips sugg" id="findSugg"></div>
+      <div id="findRes"></div>
+    </section>
 
     <!-- Classement détaillé par enseigne -->
     <section class="pcard">
@@ -668,11 +687,48 @@ function renderRank(){
   $("rank").innerHTML=rows.length?rows.map((r,i)=>{
     const c=Object.entries(r.cats).sort((a,b)=>b[1]-a[1])[0][0];
     const avg=Math.round(r.total/r.n);
-    return r.nom?`<div class="rk"><span class="n">${i+1}</span><span class="who"><span class="dot" style="background:${COLOR[c]||"var(--c9)"}"></span>${esc(r.nom)}</span><span class="v">${fmt(r.total)}</span>
+    return r.nom?`<div class="rk" data-find="${esc(r.nom)}" title="Voir le détail"><span class="n">${i+1}</span><span class="who"><span class="dot" style="background:${COLOR[c]||"var(--c9)"}"></span>${esc(r.nom)}</span><span class="v">${fmt(r.total)}</span>
       <span class="meta">${r.n} achat${r.n>1?"s":""}${r.n>1?` · moy. ${fmt(avg)}`:""} · ${esc(c)}</span><div class="track"><div class="fill" style="width:${Math.max(2,r.total/max*100)}%;background:${COLOR[c]||"var(--coral)"}"></div></div></div>`
     :`<div class="rk none"><span class="n">–</span><span class="who">Sans détail</span><span class="v">${fmt(r.total)}</span><span class="meta">${r.n} achat${r.n>1?"s":""} saisi${r.n>1?"s":""} sans magasin</span></div>`}).join("")
     :`<p class="empty">Aucune dépense sur cette période. Ajoute un détail (Lidl, Leclerc…) à tes saisies pour les voir classées ici.</p>`;
+  renderFind(months,rows.filter(r=>r.nom).slice(0,6).map(r=>r.nom));
 }
+
+// --- Recherche de dépenses : par enseigne, détail ou catégorie (sans tenir compte des majuscules ni des accents) ---
+let findQ="";
+const normTxt=s=>String(s||"").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-z0-9]+/g," ").trim();
+function findMatches(q){
+  const n=normTxt(q); if(!n) return [];
+  const hit=x=>normTxt(x.nom).includes(n)||normTxt(x.categorie).includes(n);
+  const out=deps.filter(x=>!isRev(x)&&hit(x)).map(x=>({...x,fixe:false}));
+  if(withFixes){
+    const allM=[...new Set(deps.map(x=>x.mois))].sort();
+    fixes.filter(x=>!isRev(x)&&hit(x)).forEach(f=>allM.forEach(mo=>{ if(f.debut<=mo&&(!f.fin||f.fin>=mo)) out.push({...f,mois:mo,date:mo+"-01",fixe:true}); }));
+  }
+  return out;
+}
+function renderFind(months,top){
+  const lab=mo=>{const[a,b]=mo.split("-").map(Number);return new Date(a,b-1,1).toLocaleDateString("fr-FR",{month:"short",year:"2-digit"}).replace(".","")};
+  $("findPer").textContent=per===12?"sur l'année":per===3?"sur 3 mois":"ce mois";
+  $("findSugg").innerHTML=top.map(n=>`<button type="button" class="chip" data-q="${esc(n)}">${esc(n)}</button>`).join("");
+  if(!normTxt(findQ)){$("findRes").innerHTML=`<p class="empty">Tape une enseigne (ex. Leclerc) ou un type de dépense (ex. coiffeur) pour voir le total et le détail.</p>`;return}
+  const all=findMatches(findQ), inPer=all.filter(x=>months.includes(x.mois));
+  const sum=a=>a.reduce((s,x)=>s+x.montant,0), tot=sum(inPer);
+  // 6 derniers mois (jusqu'au mois affiché)
+  const last=Array.from({length:6},(_,i)=>shift(view,i-5)), byMo=last.map(mo=>sum(all.filter(x=>x.mois===mo))), mx=Math.max(...byMo,1);
+  const list=inPer.slice().sort((a,b)=>String(b.date||b.mois).localeCompare(String(a.date||a.mois)));
+  const dfmt=x=>x.date?new Date(x.date+"T12:00").toLocaleDateString("fr-FR",{day:"numeric",month:"short"}):lab(x.mois);
+  $("findRes").innerHTML=`<div class="find-tot">
+      <div><b>${fmt(tot)}</b><small>${per===12?"sur l'année":per===3?"sur 3 mois":"ce mois"}</small></div>
+      <div><b>${inPer.length}</b><small>dépense${inPer.length>1?"s":""}</small></div>
+      <div><b>${fmt(sum(all))}</b><small>depuis le début</small></div></div>
+    <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px">${last.map((mo,i)=>`<div class="find-mo"><span>${lab(mo)}</span><div class="track"><div class="fill" style="width:${byMo[i]?Math.max(3,byMo[i]/mx*100):0}%"></div></div><span>${byMo[i]?fmt(byMo[i]):"—"}</span></div>`).join("")}</div>
+    <div>${list.length?list.slice(0,60).map(x=>`<div class="find-li"><span>${ICON[x.categorie]||""} ${esc(x.nom||x.categorie)}</span><b>${fmt(x.montant)}</b><small>${dfmt(x)} · ${esc(x.categorie)}${x.fixe?" · charge fixe":""}</small></div>`).join("")+(list.length>60?`<p class="empty">… et ${list.length-60} autres.</p>`:"")
+      :`<p class="empty">Aucune dépense « ${esc(findQ)} » sur cette période.${all.length?" Essaie 3M ou A en haut.":" Vérifie l'orthographe, ou ajoute ce détail à tes saisies."}</p>`}</div>`;
+}
+$("findQ").addEventListener("input",e=>{findQ=e.target.value;renderRank();});
+$("findSugg").onclick=e=>{const b=e.target.closest("[data-q]");if(!b)return;findQ=b.dataset.q;$("findQ").value=findQ;renderRank();};
+$("rank").addEventListener("click",e=>{const r=e.target.closest("[data-find]");if(!r)return;findQ=r.dataset.find;$("findQ").value=findQ;renderRank();$("findCard").scrollIntoView({behavior:"smooth",block:"start"});});
 
 function render(){
   if(page==="rank") renderRank();
