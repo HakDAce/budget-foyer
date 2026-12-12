@@ -254,6 +254,17 @@ details.grp .row:first-of-type{border-top:0}
 .status{text-align:center;color:var(--muted);font-size:13px;margin:0}
 .link{background:none;border:0;color:var(--muted);font-size:13px;text-decoration:underline;align-self:center;padding:6px}
 .login{min-height:82vh;justify-content:center}
+textarea.field{resize:vertical;font-size:13.5px;line-height:1.5;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.imp{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding-block:9px;border-top:1px solid var(--line)}
+.imp:first-child{border-top:0}
+.imp input{width:20px;height:20px;accent-color:var(--coral);margin:0}
+.imp .t{min-width:0}
+.imp .t div{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.imp .t small{color:var(--muted);font-size:12.5px}
+.imp .t small b{color:var(--fixe)}
+.imp .v{font-weight:800;white-space:nowrap;font-variant-numeric:tabular-nums}
+.imp .v.plus{color:var(--pos)}
+.imp.off{opacity:.5}
 </style>
 </head>
 <body>
@@ -435,6 +446,7 @@ details.grp .row:first-of-type{border-top:0}
   </div>
 
   <p class="status" id="status">Chargement…</p>
+  <button class="ghost" id="importBtn" type="button">📥 Importer des opérations</button>
   <button class="ghost" id="exportBtn" type="button">📊 Exporter en Excel (.xlsx)</button>
   <p class="note" id="exportMsg" style="text-align:center"></p>
   <button class="link" id="logout" type="button">Se déconnecter</button>
@@ -981,6 +993,52 @@ $("exportBtn").onclick=async()=>{
     if(err&&err.name==="NotAllowedError"&&readyFile){ $("exportBtn").textContent="Fichier prêt : toucher pour l'enregistrer"; m.textContent=""; return }
     readyFile=null; m.textContent="Export impossible : vérifie ta connexion internet.";
   }
+};
+
+// --- Import d'opérations (texte collé : une ligne par opération) ---
+// Format : date ; montant ; catégorie ; détail   ex. 10/12/2026;-119,99;Loisirs;Intersport
+// Montant négatif ou sans signe = dépense, « + » devant = revenu.
+function parseImport(txt){
+  const norm=x=>String(x||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim();
+  const findCat=(c,rev)=>{const l=(rev?CATS_REV:CATS).find(([n])=>norm(n)===norm(c));return l?l[0]:(rev?"Autre":"Divers")};
+  return txt.split(/\r?\n/).map(l=>l.trim()).filter(l=>l&&!l.startsWith("#")).map(l=>{
+    const p=l.split(/\s*[;\t|]\s*/);
+    const dm=(p[0]||"").match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/);
+    const raw=(p[1]||"").replace(/[\s\u00a0\u202f€]/g,"").replace("−","-");
+    const rev=raw.startsWith("+"), c=parseCents(raw.replace(/^[+-]/,""));
+    if(!dm||!c) return {err:l};
+    const y=dm[3].length===2?"20"+dm[3]:dm[3], date=`${y}-${dm[2].padStart(2,"0")}-${dm[1].padStart(2,"0")}`;
+    return {date,mois:date.slice(0,7),montant:c,type:rev?"revenu":"depense",categorie:findCat(p[2],rev),nom:(p.slice(3).join(" ").trim()||null)};
+  });
+}
+$("importBtn").onclick=()=>{
+  openSheet(`<h3>Importer des opérations</h3>
+    <p class="note">Colle le texte préparé (une ligne par opération) :<br><b>date ; montant ; catégorie ; détail</b><br>ex. <i>10/12/2026;-119,99;Loisirs;Intersport</i></p>
+    <textarea class="field" id="impTxt" rows="8" placeholder="10/12/2026;-31,05;Courses;Intermarché" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+    <div class="btns"><button type="button" class="ghost" data-close>Annuler</button><button type="button" class="add" id="impRead">Vérifier →</button></div>`);
+  $("impRead").onclick=()=>{
+    const rows=parseImport($("impTxt").value), ok=rows.filter(r=>!r.err), bad=rows.filter(r=>r.err);
+    if(!ok.length){ $("impTxt").focus(); say("",false); $("impRead").textContent="Aucune ligne lisible"; return }
+    ok.forEach(r=>{ r.dup=deps.some(d=>d.date===r.date&&d.montant===r.montant&&(isRev(d)===(r.type==="revenu"))) });
+    const draw=()=>{const n=$("sheet").querySelectorAll("[data-i]:checked").length;$("impGo").textContent=n?`Importer ${n} opération${n>1?"s":""}`:"Rien à importer";$("impGo").disabled=!n;
+      $("sheet").querySelectorAll(".imp").forEach(e=>e.classList.toggle("off",!e.querySelector("input").checked))};
+    openSheet(`<h3>Vérifier l'import</h3>
+      <p class="note">${ok.length} opération${ok.length>1?"s":""} lue${ok.length>1?"s":""}${ok.some(r=>r.dup)?" · les doublons sont décochés":""}. Décoche ce que tu ne veux pas ajouter.</p>
+      ${bad.length?`<p class="msg err">${bad.length} ligne${bad.length>1?"s":""} ignorée${bad.length>1?"s":""} (illisible${bad.length>1?"s":""}) : ${esc(bad.map(b=>b.err).join(" | ")).slice(0,160)}</p>`:""}
+      <div class="list" id="impList">${ok.map((r,i)=>`<label class="imp"><input type="checkbox" data-i="${i}" ${r.dup?"":"checked"}>
+        <span class="t"><div>${ICON[r.categorie]||"💳"} ${esc(r.nom||r.categorie)}</div><small>${new Date(r.date+"T12:00").toLocaleDateString("fr-FR",{day:"numeric",month:"short"})} · ${esc(r.categorie)}${r.dup?" · <b>déjà saisie</b>":""}</small></span>
+        <span class="v${r.type==="revenu"?" plus":""}">${r.type==="revenu"?"+":"−"}${fmt(r.montant)}</span></label>`).join("")}</div>
+      <div class="btns"><button type="button" class="ghost" data-close>Annuler</button><button type="button" class="add" id="impGo">Importer</button></div>`);
+    $("impList").onchange=draw; draw();
+    $("impGo").onclick=()=>{
+      const sel=[...$("sheet").querySelectorAll("[data-i]:checked")].map(x=>ok[+x.dataset.i]); if(!sel.length) return;
+      const b=fs.batch(); let t=Date.now();
+      sel.forEach(r=>b.set(fs.collection("depenses").doc(),{type:r.type,montant:r.montant,categorie:r.categorie,nom:r.nom,mois:r.mois,date:r.date,t:t++}));
+      b.commit().then(()=>say(`${sel.length} opération${sel.length>1?"s":""} importée${sel.length>1?"s":""}.`)).catch(err=>say("Import impossible : "+(err.message||err.code),true));
+      closeSheet(); setPage("mois");
+      say(`${sel.length} opération${sel.length>1?"s":""} importée${sel.length>1?"s":""}.`);
+    };
+  };
 };
 
 function say(t,err){$("msg").textContent=t;$("msg").className="msg"+(err?" err":"")}
